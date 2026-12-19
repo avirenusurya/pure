@@ -618,13 +618,19 @@ prompt_pure_async_tasks() {
 	typeset -gA prompt_pure_worker_env
 	local cur_git_dir=${GIT_DIR-__unset__}
 	local cur_git_work_tree=${GIT_WORK_TREE-__unset__}
+	# Only exported values reach Git. Distinguish an exported empty value from an unset one.
+	local cur_git_index_file=unset
+	if [[ ${(t)GIT_INDEX_FILE-} == *-export* ]]; then
+		cur_git_index_file="exported:$GIT_INDEX_FILE"
+	fi
 	local working_directory_changed=0
 	if [[ $PWD != ${prompt_pure_worker_env[pwd]-} ]]; then
 		working_directory_changed=1
 	fi
 	local git_environment_changed=0
 	if [[ $cur_git_dir != ${prompt_pure_worker_env[git_dir]-} ||
-		$cur_git_work_tree != ${prompt_pure_worker_env[git_work_tree]-} ]]; then
+		$cur_git_work_tree != ${prompt_pure_worker_env[git_work_tree]-} ||
+		$cur_git_index_file != ${prompt_pure_worker_env[git_index_file]-unset} ]]; then
 		git_environment_changed=1
 	fi
 
@@ -655,6 +661,7 @@ prompt_pure_async_tasks() {
 		prompt_pure_worker_env[pwd]=$PWD
 		prompt_pure_worker_env[git_dir]=$cur_git_dir
 		prompt_pure_worker_env[git_work_tree]=$cur_git_work_tree
+		prompt_pure_worker_env[git_index_file]=$cur_git_index_file
 		prompt_pure_worker_env[generation]=$sync_generation
 		prompt_pure_worker_env[sync_pending]=$sync_generation
 
@@ -668,7 +675,12 @@ prompt_pure_async_tasks() {
 			git_work_tree_command="export GIT_WORK_TREE=${(q)GIT_WORK_TREE}"
 		fi
 
-		local sync_command="print -r -- ${(q)sync_generation}; builtin cd -q ${(q)PWD} && $git_dir_command && $git_work_tree_command && typeset -g PROMPT_PURE_WORKER_GENERATION=${(q)sync_generation}"
+		local git_index_file_command='unset GIT_INDEX_FILE'
+		if [[ $cur_git_index_file != unset ]]; then
+			git_index_file_command="export GIT_INDEX_FILE=${(q)GIT_INDEX_FILE}"
+		fi
+
+		local sync_command="print -r -- ${(q)sync_generation}; builtin cd -q ${(q)PWD} && $git_dir_command && $git_work_tree_command && $git_index_file_command && typeset -g PROMPT_PURE_WORKER_GENERATION=${(q)sync_generation}"
 		if ! async_worker_eval "prompt_pure" "$sync_command"; then
 			if [[ ${prompt_pure_worker_env[sync_pending]-} == $sync_generation ]]; then
 				typeset -gA prompt_pure_worker_env=()

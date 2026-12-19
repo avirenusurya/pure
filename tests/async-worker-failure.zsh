@@ -9,6 +9,7 @@ main() {
 	test_worker_startup_failure_clears_git_state || return
 	test_git_jobs_queued_same_precmd_as_dir_change || return
 	test_git_environment_change_clears_stale_git_state || return
+	test_worker_sync_on_git_index_change || return
 	test_worker_sync_preserves_explicit_empty_git_variables || return
 	test_worker_sync_quotes_working_directory || return
 	test_worker_env_change_clears_cache_after_eval_failure || return
@@ -148,6 +149,45 @@ test_git_environment_change_clears_stale_git_state() {
 	assert_empty "${prompt_pure_git_fetch_pattern-}" "fetch pattern should be cleared when Git environment changes" || return
 
 	unfunction async_worker_eval async_flush_jobs async_job prompt_pure_async_refresh
+}
+
+test_worker_sync_on_git_index_change() {
+	local -a eval_commands
+	async_worker_eval() { eval_commands+=("$2"); }
+	async_flush_jobs() { return 0; }
+	async_job() { return 0; }
+
+	local GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+	typeset -g prompt_pure_async_inited=1
+	typeset -gA prompt_pure_worker_env=(pwd "$PWD" git_dir __unset__ git_work_tree __unset__ git_index_file unset)
+	typeset -gA prompt_pure_vcs_info=(branch main top "" action "" pwd "$PWD")
+
+	GIT_INDEX_FILE="$PWD/alternate index"
+	prompt_pure_async_tasks || :
+	assert_equal 0 $#eval_commands "an unexported GIT_INDEX_FILE should not resync the worker" || return
+
+	export GIT_INDEX_FILE
+	typeset -g prompt_pure_git_dirty='*'
+	prompt_pure_async_tasks || :
+	assert_equal 1 $#eval_commands "exporting GIT_INDEX_FILE should resync the worker" || return
+	[[ $eval_commands[-1] == *" && export GIT_INDEX_FILE=${(q)GIT_INDEX_FILE} && "* ]] || return 1
+	assert_empty "${prompt_pure_git_dirty-}" "the old dirty marker should be cleared when switching indexes" || return
+
+	prompt_pure_async_tasks || :
+	assert_equal 1 $#eval_commands "an unchanged GIT_INDEX_FILE should not resync again" || return
+
+	GIT_INDEX_FILE=''
+	prompt_pure_async_tasks || :
+	assert_equal 2 $#eval_commands "an explicitly empty GIT_INDEX_FILE should still resync the worker" || return
+	[[ $eval_commands[-1] == *" && export GIT_INDEX_FILE='' && "* ]] || return 1
+
+	unset GIT_INDEX_FILE
+	prompt_pure_async_tasks || :
+	assert_equal 3 $#eval_commands "unsetting GIT_INDEX_FILE should resync the worker" || return
+	[[ $eval_commands[-1] == *" && unset GIT_INDEX_FILE && "* ]] || return 1
+
+	unfunction async_worker_eval async_flush_jobs async_job
 }
 
 test_worker_sync_preserves_explicit_empty_git_variables() {
